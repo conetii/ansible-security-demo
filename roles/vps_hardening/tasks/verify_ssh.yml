@@ -1,0 +1,36 @@
+---
+- name: Open a fresh SSH connection from the controller
+  become: false
+  delegate_to: localhost
+  vars:
+    ansible_connection: local
+  ansible.builtin.command:
+    argv:
+      - ssh
+      - -F
+      - /dev/null
+      - -o
+      - BatchMode=yes
+      - -o
+      - ConnectTimeout=10
+      - -o
+      - ControlMaster=no
+      - -o
+      - ControlPath=none
+      - -o
+      - StrictHostKeyChecking=yes
+      - -o
+      - IdentitiesOnly=yes
+      - -o
+      - PreferredAuthentications=publickey
+      - -i
+      - "{{ hostvars[inventory_hostname]['ansible_ssh_private_key_file'] | expanduser }}"
+      - -p
+      - "{{ hostvars[inventory_hostname]['ansible_port'] | default(22) | int | string }}"
+      - -l
+      - "{{ hostvars[inventory_hostname]['ansible_user'] }}"
+      - --
+      - "{{ hostvars[inventory_hostname]['ansible_host'] | default(inventory_hostname) }}"
+      - "true"
+  changed_when: false
+  when: not ansible_check_mode

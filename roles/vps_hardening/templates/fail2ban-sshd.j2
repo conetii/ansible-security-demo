@@ -1,0 +1,8 @@
+[sshd]
+enabled = true
+port = {{ ansible_port | default(22) | int }}
+backend = systemd
+banaction = ufw
+maxretry = 5
+findtime = 10m
+bantime = 30m

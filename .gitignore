@@ -1,0 +1,8 @@
+.ansible/
+.cache/
+*.retry
+*.log
+inventories/hosts.ini
+inventories/group_vars/
+inventories/host_vars/
+.vault-password*

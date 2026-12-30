@@ -1,0 +1,105 @@
+---
+- name: Validate current SSH configuration
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Inspect existing SSH drop-in
+  ansible.builtin.stat:
+    path: /etc/ssh/sshd_config.d/00-vps-hardening.conf
+  register: vps_hardening_ssh_existing
+
+- name: Require a regular SSH drop-in
+  ansible.builtin.assert:
+    that:
+      - >-
+        not vps_hardening_ssh_existing.stat.exists or
+        vps_hardening_ssh_existing.stat.isreg | default(false)
+
+- name: Install and verify SSH policy
+  block:
+    - name: Install SSH hardening drop-in
+      ansible.builtin.template:
+        src: sshd-hardening.conf.j2
+        dest: /etc/ssh/sshd_config.d/00-vps-hardening.conf
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+      register: vps_hardening_ssh_dropin
+
+    # OpenSSH uses the first value it obtains for most options.
+    - name: Read effective SSH configuration
+      ansible.builtin.command: /usr/sbin/sshd -T
+      register: vps_hardening_ssh_effective
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Verify global SSH authentication policy
+      vars:
+        vps_hardening_ssh_effective_lines: "{{ vps_hardening_ssh_effective.stdout_lines | map('lower') | list }}"
+      ansible.builtin.assert:
+        that:
+          - "'permitrootlogin no' in vps_hardening_ssh_effective_lines"
+          - "'pubkeyauthentication yes' in vps_hardening_ssh_effective_lines"
+          - "'passwordauthentication no' in vps_hardening_ssh_effective_lines"
+          - "'kbdinteractiveauthentication no' in vps_hardening_ssh_effective_lines"
+          - "'authenticationmethods publickey' in vps_hardening_ssh_effective_lines"
+          - "'permitemptypasswords no' in vps_hardening_ssh_effective_lines"
+          - "'maxauthtries 4' in vps_hardening_ssh_effective_lines"
+          - "'logingracetime 30' in vps_hardening_ssh_effective_lines"
+          - "'x11forwarding no' in vps_hardening_ssh_effective_lines"
+        fail_msg: The existing SSH configuration overrides or does not include the hardening drop-in.
+      when: not ansible_check_mode
+
+    - name: Validate complete SSH configuration
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Reload SSH daemon
+      ansible.builtin.systemd_service:
+        name: ssh.service
+        state: reloaded
+      when:
+        - not ansible_check_mode
+        - vps_hardening_ssh_dropin.changed
+
+    - name: Verify access before configuring the firewall
+      ansible.builtin.import_tasks: verify_ssh.yml
+
+  rescue:
+    - name: Restore previous SSH configuration
+      when:
+        - not ansible_check_mode
+        - vps_hardening_ssh_dropin is changed
+        - vps_hardening_ssh_dropin is succeeded
+      block:
+        - name: Restore previous drop-in from backup
+          ansible.builtin.copy:
+            src: "{{ vps_hardening_ssh_dropin.backup_file }}"
+            dest: /etc/ssh/sshd_config.d/00-vps-hardening.conf
+            remote_src: true
+            owner: root
+            group: root
+            mode: preserve
+          when: vps_hardening_ssh_dropin.backup_file is defined
+
+        - name: Remove newly installed drop-in
+          ansible.builtin.file:
+            path: /etc/ssh/sshd_config.d/00-vps-hardening.conf
+            state: absent
+          when: not vps_hardening_ssh_existing.stat.exists
+
+        - name: Validate restored SSH configuration
+          ansible.builtin.command: /usr/sbin/sshd -t
+          changed_when: false
+
+        - name: Reload restored SSH configuration
+          ansible.builtin.systemd_service:
+            name: ssh.service
+            state: reloaded
+
+    - name: Stop before firewall changes
+      ansible.builtin.fail:
+        msg: SSH hardening or access verification failed. Review SSH access using the server console.

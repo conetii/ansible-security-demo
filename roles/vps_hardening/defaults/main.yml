@@ -1,0 +1,4 @@
+---
+vps_hardening_admin_public_key_file: ""
+vps_hardening_manage_firewall: false
+vps_hardening_allowed_tcp_ports: []

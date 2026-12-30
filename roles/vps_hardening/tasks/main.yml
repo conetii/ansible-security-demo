@@ -1,0 +1,51 @@
+---
+- name: Check target platform
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['service_mgr'] == 'systemd'
+      - >-
+        (ansible_facts['distribution'] == 'Debian' and
+         ansible_facts['distribution_major_version'] in ['12', '13']) or
+        (ansible_facts['distribution'] == 'Ubuntu' and
+         ansible_facts['distribution_version'] is match('^24[.]04(?:[.]|$)'))
+    fail_msg: This role targets Debian 12/13 and Ubuntu 24.04 with systemd.
+
+- name: Check connection and firewall variables
+  ansible.builtin.assert:
+    that:
+      - ansible_user is defined
+      - ansible_user is match('^[a-z_][a-z0-9_-]*[$]?$')
+      - ansible_user != 'root'
+      - ansible_ssh_private_key_file | default('') | length > 0
+      - ansible_port | default(22) | string is match('^[0-9]+$')
+      - ansible_port | default(22) | int >= 1
+      - ansible_port | default(22) | int <= 65535
+      - vps_hardening_admin_public_key_file is string
+      - vps_hardening_manage_firewall is boolean
+      - vps_hardening_allowed_tcp_ports is sequence
+      - vps_hardening_allowed_tcp_ports is not string
+      - vps_hardening_allowed_tcp_ports is not mapping
+      - >-
+        vps_hardening_allowed_tcp_ports | select('integer') | list | length
+        == vps_hardening_allowed_tcp_ports | length
+      - vps_hardening_allowed_tcp_ports | select('lt', 1) | list | length == 0
+      - vps_hardening_allowed_tcp_ports | select('gt', 65535) | list | length == 0
+    fail_msg: Use an existing non-root SSH account, a controller key and valid TCP ports.
+
+- name: Verify existing key-based access
+  ansible.builtin.import_tasks: verify_ssh.yml
+
+- name: Authorize an additional admin key
+  ansible.posix.authorized_key:
+    user: "{{ ansible_user }}"
+    state: present
+    key: "{{ lookup('ansible.builtin.file', vps_hardening_admin_public_key_file) }}"
+    exclusive: false
+  when: vps_hardening_admin_public_key_file | length > 0
+
+- name: Configure OpenSSH
+  ansible.builtin.import_tasks: ssh.yml
+
+- name: Configure UFW and SSH bans
+  ansible.builtin.import_tasks: firewall.yml
+  when: vps_hardening_manage_firewall

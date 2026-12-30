@@ -1,0 +1,56 @@
+---
+- name: Inspect current SSH jail
+  ansible.builtin.stat:
+    path: /etc/fail2ban/jail.d/99-vps-hardening.local
+  register: vps_hardening_jail_existing
+
+- name: Require a regular jail file
+  ansible.builtin.assert:
+    that:
+      - >-
+        not vps_hardening_jail_existing.stat.exists or
+        vps_hardening_jail_existing.stat.isreg | default(false)
+
+- name: Configure and validate SSH jail
+  block:
+    - name: Install SSH jail
+      ansible.builtin.template:
+        src: fail2ban-sshd.j2
+        dest: /etc/fail2ban/jail.d/99-vps-hardening.local
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+      register: vps_hardening_jail
+
+    - name: Validate Fail2ban configuration
+      ansible.builtin.command: /usr/bin/fail2ban-client -t
+      changed_when: false
+      when: not ansible_check_mode
+
+  rescue:
+    - name: Roll back the jail file
+      when:
+        - not ansible_check_mode
+        - vps_hardening_jail is changed
+        - vps_hardening_jail is succeeded
+      block:
+        - name: Restore previous jail
+          ansible.builtin.copy:
+            src: "{{ vps_hardening_jail.backup_file }}"
+            dest: /etc/fail2ban/jail.d/99-vps-hardening.local
+            remote_src: true
+            owner: root
+            group: root
+            mode: preserve
+          when: vps_hardening_jail.backup_file is defined
+
+        - name: Remove newly installed jail
+          ansible.builtin.file:
+            path: /etc/fail2ban/jail.d/99-vps-hardening.local
+            state: absent
+          when: not vps_hardening_jail_existing.stat.exists
+
+    - name: Stop before activating network protection
+      ansible.builtin.fail:
+        msg: Fail2ban configuration failed validation. Check the existing jail settings.
